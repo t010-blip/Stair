@@ -85,8 +85,8 @@ class StairBot(
         fun trace(f: Frame, limit: Int = Config.lookahead): Trace {
             val dx = Config.dx
             val dy = Config.dy
-            if (dx < 4f || dy < 4f) return Trace(emptyList(), "보정값 이상 (dx/dy 너무 작음)")
-            val half = max(2, (minOf(dx, dy) * 0.22f).roundToInt())
+            if (dx < 4f || dy < 4f || Config.blockW < 2f || Config.blockH < 2f)
+                return Trace(emptyList(), "보정값 이상 — 다시 보정하세요")
             val min = Config.minMatchPct / 100f
             val dirs = ArrayList<Boolean>()
             val sb = StringBuilder()
@@ -94,9 +94,9 @@ class StairBot(
             var y = Config.curY
             for (i in 0 until limit) {
                 val ny = y - dy
-                if (ny - half < 0) break
-                val r = score(f, (x + dx).roundToInt(), ny.roundToInt(), half)
-                val l = score(f, (x - dx).roundToInt(), ny.roundToInt(), half)
+                if (ny + Config.blockOfsY - Config.blockH * 2 < 0) break
+                val r = blockScore(f, x + dx, ny)
+                val l = blockScore(f, x - dx, ny)
                 sb.append("L${(l * 100).roundToInt()}/R${(r * 100).roundToInt()} ")
                 val right = when {
                     r >= min && l < min * 0.6f -> true
@@ -110,43 +110,101 @@ class StairBot(
             return Trace(dirs, sb.toString().trim())
         }
 
-        /** (cx,cy) 주변 정사각형에서 계단색과 일치하는 픽셀 비율. 화면 밖이면 0 */
-        fun score(f: Frame, cx: Int, cy: Int, half: Int): Float {
-            val ref = Config.refColor
-            val rr = (ref shr 16) and 0xff; val rg = (ref shr 8) and 0xff; val rb = ref and 0xff
+        private fun close(a: Int, b: Int, tol: Int) =
+            abs(((a shr 16) and 0xff) - ((b shr 16) and 0xff)) <= tol &&
+            abs(((a shr 8) and 0xff) - ((b shr 8) and 0xff)) <= tol &&
+            abs((a and 0xff) - (b and 0xff)) <= tol
+
+        /**
+         * 블록 판정 (색을 미리 정해 두지 않음).
+         * 1) 블록 안쪽이 고르게 한 덩어리인가 (균일도)
+         * 2) 블록 경계 바로 바깥 네 변이 안쪽과 확실히 다른가 (경계 대비)
+         * 둘 다 높아야 블록. 빈 하늘처럼 고르지만 경계가 없는 곳, 건물처럼
+         * 얼룩덜룩한 곳은 점수가 낮다. 배경 색 자체는 판정에 쓰지 않는다.
+         */
+        fun blockScore(f: Frame, px: Float, py: Float): Float {
+            val cx = (px + Config.blockOfsX).roundToInt()
+            val cy = (py + Config.blockOfsY).roundToInt()
+            val bw = Config.blockW; val bh = Config.blockH
             val tol = Config.tolerance
-            val step = max(1, half / 3)
-            var match = 0; var total = 0
-            var y = cy - half
-            while (y <= cy + half) {
-                var x = cx - half
-                while (x <= cx + half) {
-                    if (f.inBounds(x, y)) {
-                        total++
-                        val c = f.rgb(x, y)
-                        if (abs(((c shr 16) and 0xff) - rr) <= tol &&
-                            abs(((c shr 8) and 0xff) - rg) <= tol &&
-                            abs((c and 0xff) - rb) <= tol) match++
-                    }
-                    x += step
-                }
-                y += step
+
+            // 1) 안쪽 (블록 크기의 60%)
+            val iw = max(1, (bw * 0.6f).roundToInt())
+            val ih = max(1, (bh * 0.6f).roundToInt())
+            val inner = ArrayList<Int>(64)
+            val sx = max(1, iw / 4); val sy = max(1, ih / 3)
+            var y = cy - ih
+            while (y <= cy + ih) {
+                var x = cx - iw
+                while (x <= cx + iw) { if (f.inBounds(x, y)) inner += f.rgb(x, y); x += sx }
+                y += sy
             }
-            return if (total == 0) 0f else match.toFloat() / total
+            if (inner.size < 6) return 0f
+            val m = median(inner)
+            val uniform = inner.count { close(it, m, tol) }.toFloat() / inner.size
+
+            // 2) 경계 바깥 네 변
+            val gx = max(2, (bw * 0.35f).roundToInt())
+            val gy = max(2, (bh * 0.35f).roundToInt())
+            val top = cy - bh.roundToInt() - gy
+            val bot = cy + bh.roundToInt() + gy
+            val lef = cx - bw.roundToInt() - gx
+            val rig = cx + bw.roundToInt() + gx
+            var diff = 0; var tot = 0
+            fun probe(x: Int, y: Int) {
+                if (!f.inBounds(x, y)) return
+                tot++
+                if (!close(f.rgb(x, y), m, tol)) diff++
+            }
+            var x = cx - iw
+            while (x <= cx + iw) { probe(x, top); probe(x, bot); x += sx }
+            y = cy - ih
+            while (y <= cy + ih) { probe(lef, y); probe(rig, y); y += sy }
+            if (tot < 4) return 0f
+            val contrast = diff.toFloat() / tot
+
+            return minOf(uniform, contrast)
         }
 
-        /** 보정용: (cx,cy) 주변의 채널별 중앙값 색 */
-        fun medianColor(f: Frame, cx: Int, cy: Int, half: Int): Int {
-            val rs = ArrayList<Int>(); val gs = ArrayList<Int>(); val bs = ArrayList<Int>()
-            for (y in cy - half..cy + half) for (x in cx - half..cx + half) {
-                if (!f.inBounds(x, y)) continue
-                val c = f.rgb(x, y)
-                rs += (c shr 16) and 0xff; gs += (c shr 8) and 0xff; bs += c and 0xff
+        private fun median(cs: List<Int>): Int {
+            val r = cs.map { (it shr 16) and 0xff }.sorted()
+            val g = cs.map { (it shr 8) and 0xff }.sorted()
+            val b = cs.map { it and 0xff }.sorted()
+            val k = cs.size / 2
+            return (r[k] shl 16) or (g[k] shl 8) or b[k]
+        }
+
+        /**
+         * 보정용: 마커가 찍힌 블록의 실제 크기를 잰다.
+         * 마커 지점 색에서 상하좌우로 같은 덩어리가 끝나는 곳까지 넓혀 간다.
+         * 반환: [중심 x 오프셋, 중심 y 오프셋, 반폭, 반높이] 또는 null
+         */
+        fun measureBlock(f: Frame, mx: Int, my: Int, maxReach: Int): FloatArray? {
+            if (!f.inBounds(mx, my)) return null
+            val seedSamples = ArrayList<Int>()
+            for (yy in my - 2..my + 2) for (xx in mx - 2..mx + 2)
+                if (f.inBounds(xx, yy)) seedSamples += f.rgb(xx, yy)
+            val seed = median(seedSamples)
+            val tol = Config.tolerance
+
+            // 잡음 1~2px 은 건너뛰며 덩어리 끝까지 간다
+            fun reach(stepX: Int, stepY: Int): Int {
+                var d = 0; var miss = 0; var last = 0
+                while (d < maxReach) {
+                    d++
+                    val x = mx + stepX * d; val y = my + stepY * d
+                    if (!f.inBounds(x, y)) break
+                    if (close(f.rgb(x, y), seed, tol)) { miss = 0; last = d }
+                    else if (++miss > 2) break
+                }
+                return last
             }
-            if (rs.isEmpty()) return 0
-            rs.sort(); gs.sort(); bs.sort()
-            val m = rs.size / 2
-            return (rs[m] shl 16) or (gs[m] shl 8) or bs[m]
+            val up = reach(0, -1); val down = reach(0, 1)
+            val left = reach(-1, 0); val right = reach(1, 0)
+            val bw = (left + right) / 2f
+            val bh = (up + down) / 2f
+            if (bw < 3f || bh < 2f) return null
+            return floatArrayOf((right - left) / 2f, (down - up) / 2f, bw, bh)
         }
     }
 }

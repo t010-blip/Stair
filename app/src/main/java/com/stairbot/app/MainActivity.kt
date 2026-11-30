@@ -66,9 +66,9 @@ class MainActivity : ComponentActivity() {
             "2) 화면 캡처 시작 → '전체 화면' 선택\n" +
             "3) 무한의계단 실행, 게임 화면에서 떠 있는 패널의 '보정'\n" +
             "   · 현재: 캐릭터가 서 있는 계단 가운데\n" +
-            "   · 다음: 바로 다음 계단 가운데\n" +
+            "   · 다음: 바로 다음 블록 윗면 한가운데\n" +
             "   · 전환/오르기: 게임의 두 버튼 위\n" +
-            "   → '저장' (계단색 자동 샘플링)\n" +
+            "   → '저장' (블록 크기 자동 측정)\n" +
             "4) '분석'으로 화살표가 실제 계단과 맞는지 확인\n" +
             "5) 캐릭터가 보는 방향에 맞게 '시작 ←/→' 설정 후 게임 시작과 함께 '▶ 시작'"
         )
@@ -105,8 +105,8 @@ class MainActivity : ComponentActivity() {
         field("tap", "탭 간격 ms (작을수록 빠름, 기본 35)", Config.tapIntervalMs)
         field("settle", "화면 안정 대기 ms (오인식 많으면 늘리기, 기본 140)", Config.settleMs)
         field("look", "한 번에 읽을 계단 수 (1~8, 기본 4)", Config.lookahead)
-        field("tol", "색 허용 오차 0~255 (기본 40)", Config.tolerance)
-        field("min", "계단 판정 최소 일치율 % (기본 50)", Config.minMatchPct)
+        field("tol", "블록 균일도 허용 오차 0~255 (기본 40)", Config.tolerance)
+        field("min", "블록 판정 최소 점수 % (기본 55)", Config.minMatchPct)
 
         Button(this).apply {
             text = "설정 저장"
@@ -141,7 +141,7 @@ class MainActivity : ComponentActivity() {
         Config.settleMs = v("settle", 140).coerceIn(0, 2000)
         Config.lookahead = v("look", 4).toInt().coerceIn(1, 8)
         Config.tolerance = v("tol", 40).toInt().coerceIn(0, 255)
-        Config.minMatchPct = v("min", 50).toInt().coerceIn(5, 100)
+        Config.minMatchPct = v("min", 55).toInt().coerceIn(5, 100)
         Config.save(this)
         Toast.makeText(this, "저장됨", Toast.LENGTH_SHORT).show()
     }

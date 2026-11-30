@@ -281,12 +281,12 @@ class BotAccessibilityService : AccessibilityService() {
         val cap = CaptureService.instance
         if (cap == null) {
             Config.save(this)
-            setStatus("위치는 저장됨. 계단색은 화면 캡처를 켠 뒤 다시 '보정'→'저장' 하세요")
+            setStatus("위치는 저장됨. 블록 크기는 화면 캡처를 켠 뒤 다시 '보정'→'저장' 하세요")
             removeMarkers(); return
         }
         // 마커가 캡처에 찍히지 않도록 숨긴 뒤 색을 샘플링
         markers.forEach { it.view.visibility = View.INVISIBLE }
-        setStatus("계단 색 읽는 중…")
+        setStatus("블록 크기 재는 중…")
         main.postDelayed({
             Thread {
                 val f = cap.grab(cap.seq, 300)
@@ -295,16 +295,23 @@ class BotAccessibilityService : AccessibilityService() {
                     main.post { markers.forEach { it.view.visibility = View.VISIBLE } }
                     return@Thread
                 }
-                val half = max(2, (minOf(Config.dx, Config.dy) * 0.2f).roundToInt())
-                Config.refColor = StairBot.medianColor(
-                    f, Config.nextX.roundToInt(), Config.nextY.roundToInt(), half
+                val reach = (maxOf(Config.dx, Config.dy) * 1.5f).roundToInt()
+                val g = StairBot.measureBlock(
+                    f, Config.nextX.roundToInt(), Config.nextY.roundToInt(), reach
                 )
+                if (g == null || g[2] > Config.dx * 1.6f || g[3] > Config.dy * 1.6f) {
+                    setStatus("블록 크기를 못 쟀습니다.\n'다음' 마커를 블록 윗면 한가운데에 놓고 다시 저장하세요")
+                    main.post { markers.forEach { it.view.visibility = View.VISIBLE } }
+                    return@Thread
+                }
+                Config.blockOfsX = g[0]; Config.blockOfsY = g[1]
+                Config.blockW = g[2]; Config.blockH = g[3]
                 Config.calibrated = true
                 Config.save(this)
                 val t = StairBot.trace(f, 8)
                 val arrows = t.dirs.joinToString("") { if (it) "→" else "←" }.ifEmpty { "(인식 실패)" }
                 main.post { removeMarkers() }
-                setStatus(String.format("저장 완료 · 계단색 #%06X\n인식: %s", Config.refColor, arrows))
+                setStatus(String.format("저장 완료 · 블록 %.0f×%.0fpx\n인식: %s", Config.blockW * 2, Config.blockH * 2, arrows))
             }.start()
         }, 250)
     }
